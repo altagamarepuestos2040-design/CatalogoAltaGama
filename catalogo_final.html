@@ -2532,6 +2532,7 @@ function doLogoutAdmin(){
   document.getElementById('admin-login').style.display='';
   document.getElementById('admin-user-chip').style.display='none';
   document.getElementById('btn-admin-logout').style.display='none';
+  var _vBtn = document.getElementById('tab-ventas-btn'); if(_vBtn) _vBtn.style.display='none';
   document.getElementById('btn-mapa-talleres').style.display='none';
   document.getElementById('alog-user').value='';
   document.getElementById('alog-pass').value='';
@@ -4163,6 +4164,138 @@ function detenerPollingNotificaciones(){
 setTimeout(clcVerificarConfirmaciones, 2000);
 
 
+// ── VENTAS DE LA PÁGINA (solo para el usuario juan) ───────────────────────
+var VENTAS_EXCLUIR_USUARIOS = ['test','test2','test3','juan','farias123','maria','cliente01','cliente02','jano','a1','chupachichi'];
+var VENTAS_EXCLUIR_PEDIDOS  = ['ORD-20260818-8082'];
+var VENTAS_ESTADOS_VALIDOS  = ['confirmado','enviado','entregado'];
+var VENTAS_MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+
+function ventasEsDeJuan(){
+  return !!(adminActivo && String(adminActivo.usuario||'').toLowerCase() === 'juan');
+}
+function ventasClaveMes(fecha){
+  var f = String(fecha||'').trim();
+  if(!f) return null;
+  var m = f.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if(m) return m[3] + '-' + ('0'+m[2]).slice(-2);
+  var d = new Date(f);
+  if(isNaN(d.getTime())) return null;
+  return d.getFullYear() + '-' + ('0'+(d.getMonth()+1)).slice(-2);
+}
+function ventasFechaCorta(fecha){
+  var f = String(fecha||'');
+  var m = f.match(/^(\d{1,2}\/\d{1,2}\/\d{4})/);
+  if(m) return m[1];
+  var d = new Date(f);
+  return isNaN(d.getTime()) ? f : d.toLocaleDateString('es-AR');
+}
+function ventasPesos(n){
+  return '$ ' + Math.round(n||0).toLocaleString('es-AR');
+}
+function ventasMillones(n){
+  return '$ ' + ((n||0)/1e6).toLocaleString('es-AR',{minimumFractionDigits:1,maximumFractionDigits:1}) + ' M';
+}
+function ventasCreadoPorJuan(c){
+  var cp = String(c.creadoPor||'').toLowerCase();
+  return cp.indexOf('(juan)') >= 0 || /^juan\b/.test(cp);
+}
+
+async function ventasCargar(forzar){
+  if(!ventasEsDeJuan()) return;
+  var est = document.getElementById('ventas-estado');
+  if(est) est.textContent = 'Cargando...';
+  try{
+    if(forzar || !CLIENTES || !CLIENTES.length){ await sincronizarClientes(); }
+    var pedidos = (!forzar && PED_CACHE && PED_CACHE.length) ? PED_CACHE : null;
+    if(!pedidos){
+      var r = await apiSheets('getPedidos', {});
+      pedidos = (r && r.data) ? r.data : [];
+      if(pedidos.length) PED_CACHE = pedidos;
+    }
+    ventasRender(pedidos);
+    if(est) est.textContent = 'Actualizado ' + new Date().toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'});
+  }catch(e){
+    if(est) est.textContent = 'Error al cargar: ' + (e.message||e);
+  }
+}
+
+function ventasRender(pedidos){
+  var mios = {};
+  (CLIENTES||[]).forEach(function(c){
+    var cu = String(c.usuario||'').toLowerCase();
+    if(ventasCreadoPorJuan(c) && VENTAS_EXCLUIR_USUARIOS.indexOf(cu) < 0) mios[cu] = c;
+  });
+
+  var meses = {}, porCliente = {};
+  (pedidos||[]).forEach(function(p){
+    var u = String(p.usuario||'').toLowerCase();
+    if(VENTAS_EXCLUIR_USUARIOS.indexOf(u) >= 0) return;
+    if(VENTAS_EXCLUIR_PEDIDOS.indexOf(String(p.numero||'')) >= 0) return;
+    if(VENTAS_ESTADOS_VALIDOS.indexOf(String(p.estado||'').toLowerCase()) < 0) return;
+    var k = ventasClaveMes(p.fecha);
+    if(!k) return;
+    var monto = parseFloat(p.total_confirmado) || parseFloat(p.total) || 0;
+    var m = meses[k] || (meses[k] = {pedidos:0, venta:0, mia:0, clientes:{}});
+    m.pedidos++; m.venta += monto; m.clientes[u] = 1;
+    if(mios[u]){
+      m.mia += monto;
+      var pc = porCliente[u] || (porCliente[u] = {pedidos:0, venta:0, ultimo:''});
+      pc.pedidos++; pc.venta += monto; pc.ultimo = p.fecha;
+    }
+  });
+
+  var hoy = new Date();
+  var claveHoy = hoy.getFullYear() + '-' + ('0'+(hoy.getMonth()+1)).slice(-2);
+  var claves = Object.keys(meses).sort();
+
+  var totalVenta = 0, totalMia = 0, totalPed = 0;
+  var filas = claves.slice().reverse().map(function(k){
+    var m = meses[k];
+    totalVenta += m.venta; totalMia += m.mia; totalPed += m.pedidos;
+    var pct = m.venta ? Math.round(m.mia / m.venta * 100) : 0;
+    var nombre = VENTAS_MESES[parseInt(k.slice(5),10)-1] + ' ' + k.slice(0,4) + (k === claveHoy ? ' <span style="color:#D97706;font-size:11px">(en curso)</span>' : '');
+    return '<tr><td>' + nombre + '</td>'
+      + '<td style="text-align:right">' + m.pedidos + '</td>'
+      + '<td style="text-align:right">' + Object.keys(m.clientes).length + '</td>'
+      + '<td style="text-align:right;font-weight:700">' + ventasPesos(m.venta) + '</td>'
+      + '<td style="text-align:right;color:#059669;font-weight:700">' + ventasPesos(m.mia) + '</td>'
+      + '<td style="text-align:right">' + pct + ' %</td></tr>';
+  });
+  document.getElementById('ventas-body').innerHTML = filas.length ? filas.join('')
+    : '<tr><td colspan="6" style="text-align:center;color:#9CA3AF;padding:20px">Sin pedidos</td></tr>';
+
+  // Promedio de los últimos 6 meses completos
+  var completos = claves.filter(function(k){ return k < claveHoy; }).slice(-6);
+  var prom = 0, promMia = 0;
+  completos.forEach(function(k){ prom += meses[k].venta; promMia += meses[k].mia; });
+  if(completos.length){ prom /= completos.length; promMia /= completos.length; }
+  var actual = meses[claveHoy] || {venta:0, mia:0, pedidos:0};
+
+  function tarjeta(titulo, valor, sub, color){
+    return '<div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:12px 14px">'
+      + '<div style="font-size:11px;color:#6B7280;font-weight:700;text-transform:uppercase;letter-spacing:.04em">' + titulo + '</div>'
+      + '<div style="font-size:20px;font-weight:800;color:' + (color||'#1A1A1A') + ';margin-top:4px">' + valor + '</div>'
+      + '<div style="font-size:12px;color:#6B7280;margin-top:2px">' + sub + '</div></div>';
+  }
+  document.getElementById('ventas-resumen').innerHTML =
+      tarjeta('Mes en curso', ventasMillones(actual.venta), actual.pedidos + ' pedidos · mis clientes ' + ventasMillones(actual.mia), '#CC0000')
+    + tarjeta('Promedio ' + completos.length + ' meses', ventasMillones(prom), 'mis clientes ' + ventasMillones(promMia))
+    + tarjeta('Total histórico', ventasMillones(totalVenta), totalPed + ' pedidos')
+    + tarjeta('Mis clientes (histórico)', ventasMillones(totalMia), (totalVenta ? Math.round(totalMia/totalVenta*100) : 0) + ' % del total', '#059669');
+
+  var lista = Object.keys(mios).map(function(u){
+    var c = mios[u], pc = porCliente[u] || {pedidos:0, venta:0, ultimo:''};
+    return {c:c, pc:pc};
+  }).sort(function(a,b){ return b.pc.venta - a.pc.venta; });
+  document.getElementById('ventas-clientes-body').innerHTML = lista.length ? lista.map(function(x){
+    return '<tr><td>' + esc(x.c.nombre || x.c.usuario) + '</td>'
+      + '<td>' + esc(ventasFechaCorta(x.c.fechaAlta)) + '</td>'
+      + '<td style="text-align:right">' + x.pc.pedidos + '</td>'
+      + '<td style="text-align:right;font-weight:700">' + ventasPesos(x.pc.venta) + '</td>'
+      + '<td>' + (x.pc.ultimo ? esc(ventasFechaCorta(x.pc.ultimo)) : '<span style="color:#9CA3AF">sin compras</span>') + '</td></tr>';
+  }).join('') : '<tr><td colspan="5" style="text-align:center;color:#9CA3AF;padding:16px">Todavía no hay clientes dados de alta por Juan</td></tr>';
+}
+
 // ── DASHBOARD ADMIN ───────────────────────────────────────────────────────
 var DASH_PEDIDOS = [];
 
@@ -5598,6 +5731,8 @@ function repRenderDetalle(){
 // 'admin') y cualquier 'owner' ven todo; un 'representante' solo ve
 // Clientes (ya acotado por el backend a los suyos) y Representantes.
 function aplicarVisibilidadAdminPorNivel(nivel, nombre){
+  var ventasBtn = document.getElementById('tab-ventas-btn');
+  if(ventasBtn) ventasBtn.style.display = ventasEsDeJuan() ? '' : 'none';
   var esOwner = nivel === 'owner';
   var esDueno = esOwner || nombre === 'José' || nombre === 'Silvina';
   var esRepresentante = nivel === 'representante';
@@ -7078,7 +7213,8 @@ function ceGuardarEnArchivoManual(){
       <div id="admin-pm">
       <div class="admin-tabs" style="overflow-x:auto">
         <button class="admin-tab active" onclick="adminSwitchTab('tab-dashboard',this);dashRender()">&#127968; Dashboard</button>
-        <button class="admin-tab" onclick="adminSwitchTab('tab-precios',this)">&#128176; Precios</button>
+        <button class="admin-tab" id="tab-ventas-btn" style="display:none" onclick="adminSwitchTab('tab-ventas',this);ventasCargar()">&#128200; Ventas p&aacute;gina</button>
+<button class="admin-tab" onclick="adminSwitchTab('tab-precios',this)">&#128176; Precios</button>
         <button class="admin-tab" onclick="adminSwitchTab('tab-clientes',this)">&#128100; Clientes</button>
         <button class="admin-tab" id="tab-representantes-btn" onclick="adminSwitchTab('tab-representantes',this);repRender()">&#129309; Representantes</button>
         <button class="admin-tab" id="tab-pedidos-btn" onclick="adminSwitchTab('tab-pedidos',this);pedRender()">&#128203; Pedidos <span id="ped-badge" style="display:none;background:#CC0000;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px">0</span></button>
@@ -7140,6 +7276,27 @@ function ceGuardarEnArchivoManual(){
             </div>
           </div>
 
+        </div>
+      </div>
+
+<div class="admin-tab-panel" id="tab-ventas">
+        <div style="padding:20px">
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+            <h3 style="margin:0;font-size:18px;font-weight:800">&#128200; Ventas de la p&aacute;gina por mes</h3>
+            <button class="pm-btn pm-btn-secondary" onclick="ventasCargar(true)">&#8635; Actualizar</button>
+            <span id="ventas-estado" style="font-size:12px;color:#6B7280"></span>
+          </div>
+          <p style="font-size:12px;color:#6B7280;margin:0 0 14px">Cuenta pedidos confirmados, enviados o entregados, con el total confirmado. No cuenta pruebas, rechazados ni pendientes. &laquo;Mis clientes&raquo; son los dados de alta por Juan.</p>
+          <div id="ventas-resumen" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px"></div>
+          <div class="pm-table-wrap"><table class="pm-table">
+            <thead><tr><th>Mes</th><th style="text-align:right">Pedidos</th><th style="text-align:right">Clientes</th><th style="text-align:right">Venta total</th><th style="text-align:right">Mis clientes</th><th style="text-align:right">% m&iacute;o</th></tr></thead>
+            <tbody id="ventas-body"><tr><td colspan="6" style="text-align:center;color:#9CA3AF;padding:20px">Cargando...</td></tr></tbody>
+          </table></div>
+          <h4 style="margin:22px 0 8px;font-size:15px;font-weight:800">&#128100; Clientes dados de alta por Juan</h4>
+          <div class="pm-table-wrap"><table class="pm-table">
+            <thead><tr><th>Cliente</th><th>Alta</th><th style="text-align:right">Pedidos</th><th style="text-align:right">Venta total</th><th>&Uacute;ltimo pedido</th></tr></thead>
+            <tbody id="ventas-clientes-body"></tbody>
+          </table></div>
         </div>
       </div>
 
