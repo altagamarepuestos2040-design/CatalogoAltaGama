@@ -2533,6 +2533,7 @@ function doLogoutAdmin(){
   document.getElementById('admin-user-chip').style.display='none';
   document.getElementById('btn-admin-logout').style.display='none';
   var _vBtn = document.getElementById('tab-ventas-btn'); if(_vBtn) _vBtn.style.display='none';
+  var _pBtn = document.getElementById('btn-admin-pass'); if(_pBtn) _pBtn.style.display='none';
   document.getElementById('btn-mapa-talleres').style.display='none';
   document.getElementById('alog-user').value='';
   document.getElementById('alog-pass').value='';
@@ -4164,6 +4165,79 @@ function detenerPollingNotificaciones(){
 setTimeout(clcVerificarConfirmaciones, 2000);
 
 
+// ── CAMBIAR CONTRASEÑA DEL ADMIN ──────────────────────────────────────────
+function abrirCambioPass(){
+  if(!adminActivo || !adminToken) return;
+  var m = document.getElementById('cambio-pass-modal');
+  if(!m){
+    m = document.createElement('div');
+    m.id = 'cambio-pass-modal';
+    m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:100000;padding:20px';
+    m.innerHTML = '<div style="background:#fff;border-radius:14px;padding:26px;width:100%;max-width:360px;box-shadow:0 10px 40px rgba(0,0,0,.25);font-family:inherit">'
+      + '<h3 style="margin:0 0 4px;font-size:18px;font-weight:800">&#128273; Cambiar contrase&ntilde;a</h3>'
+      + '<p id="cp-usuario" style="margin:0 0 16px;font-size:13px;color:#6B7280"></p>'
+      + '<label style="font-size:12px;font-weight:700;color:#374151">Contrase&ntilde;a actual</label>'
+      + '<input type="password" id="cp-actual" autocomplete="current-password" style="width:100%;padding:10px;margin:4px 0 12px;border:1px solid #D1D5DB;border-radius:8px;font-size:14px;box-sizing:border-box">'
+      + '<label style="font-size:12px;font-weight:700;color:#374151">Contrase&ntilde;a nueva (m&iacute;nimo 8 caracteres)</label>'
+      + '<input type="password" id="cp-nueva" autocomplete="new-password" style="width:100%;padding:10px;margin:4px 0 12px;border:1px solid #D1D5DB;border-radius:8px;font-size:14px;box-sizing:border-box">'
+      + '<label style="font-size:12px;font-weight:700;color:#374151">Repetir contrase&ntilde;a nueva</label>'
+      + '<input type="password" id="cp-repetir" autocomplete="new-password" style="width:100%;padding:10px;margin:4px 0 8px;border:1px solid #D1D5DB;border-radius:8px;font-size:14px;box-sizing:border-box">'
+      + '<div id="cp-msg" style="font-size:13px;min-height:18px;margin:6px 0 10px"></div>'
+      + '<div style="display:flex;gap:8px;justify-content:flex-end">'
+      + '<button onclick="cerrarCambioPass()" style="padding:9px 16px;border:1px solid #D1D5DB;background:#fff;border-radius:8px;cursor:pointer;font-family:inherit">Cancelar</button>'
+      + '<button id="cp-guardar" onclick="guardarCambioPass()" style="padding:9px 16px;border:none;background:#CC0000;color:#fff;font-weight:700;border-radius:8px;cursor:pointer;font-family:inherit">Guardar</button>'
+      + '</div></div>';
+    m.addEventListener('click', function(e){ if(e.target === m) cerrarCambioPass(); });
+    document.body.appendChild(m);
+  }
+  ['cp-actual','cp-nueva','cp-repetir'].forEach(function(id){ document.getElementById(id).value = ''; });
+  document.getElementById('cp-msg').textContent = '';
+  document.getElementById('cp-usuario').textContent = 'Usuario: ' + adminActivo.usuario;
+  m.style.display = 'flex';
+  setTimeout(function(){ document.getElementById('cp-actual').focus(); }, 50);
+}
+function cerrarCambioPass(){
+  var m = document.getElementById('cambio-pass-modal');
+  if(m){
+    ['cp-actual','cp-nueva','cp-repetir'].forEach(function(id){ document.getElementById(id).value = ''; });
+    m.style.display = 'none';
+  }
+}
+async function guardarCambioPass(){
+  var msg = document.getElementById('cp-msg');
+  var actual = document.getElementById('cp-actual').value;
+  var nueva = document.getElementById('cp-nueva').value;
+  var repetir = document.getElementById('cp-repetir').value;
+  function error(t){ msg.style.color = '#DC2626'; msg.textContent = t; }
+  if(!actual) return error('Escribí tu contraseña actual.');
+  if(nueva.length < 8) return error('La nueva tiene que tener al menos 8 caracteres.');
+  if(nueva !== repetir) return error('Las contraseñas nuevas no coinciden.');
+  if(nueva === actual) return error('La nueva tiene que ser distinta de la actual.');
+  var btn = document.getElementById('cp-guardar');
+  btn.disabled = true; btn.textContent = 'Guardando...';
+  try{
+    var r = await fetch(SUPABASE_URL + '/rest/v1/rpc/admin_cambiar_password', {
+      method: 'POST',
+      headers: {'apikey': SUPABASE_ANON, 'Authorization': 'Bearer ' + SUPABASE_ANON, 'Content-Type': 'application/json'},
+      body: JSON.stringify({p_token: adminToken, p_hash_actual: await sha256hex(actual), p_hash_nuevo: await sha256hex(nueva)})
+    });
+    var data = await r.json();
+    if(data && data.ok){
+      msg.style.color = '#059669'; msg.textContent = '✓ Contraseña cambiada. Usala la próxima vez que entres.';
+      setTimeout(cerrarCambioPass, 1800);
+    } else if(data && data.error === 'password_actual_incorrecta'){
+      error('La contraseña actual no es correcta.');
+    } else if(data && data.error === 'sesion_invalida'){
+      error('Tu sesión venció. Salí y volvé a entrar.');
+    } else {
+      error('No se pudo cambiar (' + ((data && (data.error || data.message)) || ('HTTP ' + r.status)) + ').');
+    }
+  }catch(e){
+    error('Sin conexión: ' + (e.message||e));
+  }
+  btn.disabled = false; btn.textContent = 'Guardar';
+}
+
 // ── VENTAS DE LA PÁGINA (solo para el usuario juan) ───────────────────────
 var VENTAS_EXCLUIR_USUARIOS = ['test','test2','test3','juan','farias123','maria','cliente01','cliente02','jano','a1','chupachichi'];
 var VENTAS_EXCLUIR_PEDIDOS  = ['ORD-20260818-8082'];
@@ -4226,22 +4300,48 @@ function ventasRender(pedidos){
     if(ventasCreadoPorJuan(c) && VENTAS_EXCLUIR_USUARIOS.indexOf(cu) < 0) mios[cu] = c;
   });
 
-  var meses = {}, porCliente = {};
-  (pedidos||[]).forEach(function(p){
+  var nombres = {};
+  (CLIENTES||[]).forEach(function(c){ nombres[String(c.usuario||'').toLowerCase()] = c.nombre || c.usuario; });
+
+  // Pedidos válidos (sin pruebas, rechazados ni pendientes)
+  var validos = (pedidos||[]).filter(function(p){
     var u = String(p.usuario||'').toLowerCase();
-    if(VENTAS_EXCLUIR_USUARIOS.indexOf(u) >= 0) return;
-    if(VENTAS_EXCLUIR_PEDIDOS.indexOf(String(p.numero||'')) >= 0) return;
-    if(VENTAS_ESTADOS_VALIDOS.indexOf(String(p.estado||'').toLowerCase()) < 0) return;
-    var k = ventasClaveMes(p.fecha);
-    if(!k) return;
+    if(VENTAS_EXCLUIR_USUARIOS.indexOf(u) >= 0) return false;
+    if(VENTAS_EXCLUIR_PEDIDOS.indexOf(String(p.numero||'')) >= 0) return false;
+    if(VENTAS_ESTADOS_VALIDOS.indexOf(String(p.estado||'').toLowerCase()) < 0) return false;
+    return !!ventasClaveMes(p.fecha);
+  });
+
+  // Desplegable de clientes: los que compraron, de mayor a menor venta
+  var sel = document.getElementById('ventas-cliente');
+  var elegido = sel ? sel.value : '';
+  if(sel){
+    var porU = {};
+    validos.forEach(function(p){
+      var u = String(p.usuario||'').toLowerCase();
+      porU[u] = (porU[u]||0) + (parseFloat(p.total_confirmado) || parseFloat(p.total) || 0);
+      if(!nombres[u]) nombres[u] = p.cliente || u;
+    });
+    var us = Object.keys(porU).sort(function(a,b){ return porU[b]-porU[a]; });
+    if(elegido && us.indexOf(elegido) < 0) elegido = '';
+    sel.innerHTML = '<option value="">Todos los clientes (' + us.length + ')</option>' + us.map(function(u){
+      return '<option value="' + esc(u) + '"' + (u===elegido?' selected':'') + '>' + esc(nombres[u]) + (mios[u] ? ' ★' : '') + '</option>';
+    }).join('');
+  }
+
+  var meses = {}, porCliente = {};
+  validos.forEach(function(p){
+    var u = String(p.usuario||'').toLowerCase();
     var monto = parseFloat(p.total_confirmado) || parseFloat(p.total) || 0;
-    var m = meses[k] || (meses[k] = {pedidos:0, venta:0, mia:0, clientes:{}});
-    m.pedidos++; m.venta += monto; m.clientes[u] = 1;
     if(mios[u]){
-      m.mia += monto;
       var pc = porCliente[u] || (porCliente[u] = {pedidos:0, venta:0, ultimo:''});
       pc.pedidos++; pc.venta += monto; pc.ultimo = p.fecha;
     }
+    if(elegido && u !== elegido) return;
+    var k = ventasClaveMes(p.fecha);
+    var m = meses[k] || (meses[k] = {pedidos:0, venta:0, mia:0, clientes:{}});
+    m.pedidos++; m.venta += monto; m.clientes[u] = 1;
+    if(mios[u]) m.mia += monto;
   });
 
   var hoy = new Date();
@@ -4282,6 +4382,23 @@ function ventasRender(pedidos){
     + tarjeta('Promedio ' + completos.length + ' meses', ventasMillones(prom), 'mis clientes ' + ventasMillones(promMia))
     + tarjeta('Total histórico', ventasMillones(totalVenta), totalPed + ' pedidos')
     + tarjeta('Mis clientes (histórico)', ventasMillones(totalMia), (totalVenta ? Math.round(totalMia/totalVenta*100) : 0) + ' % del total', '#059669');
+
+  // Detalle de pedidos cuando hay un cliente elegido
+  var bloque = document.getElementById('ventas-pedidos-cliente');
+  if(bloque){
+    if(elegido){
+      var ped = validos.filter(function(p){ return String(p.usuario||'').toLowerCase() === elegido; })
+        .sort(function(a,b){ return String(b.numero||'').localeCompare(String(a.numero||'')); });
+      document.getElementById('ventas-pedidos-titulo').textContent = 'Pedidos de ' + nombres[elegido] + (mios[elegido] ? ' (cliente tuyo)' : '');
+      document.getElementById('ventas-pedidos-body').innerHTML = ped.map(function(p){
+        return '<tr><td>' + esc(ventasFechaCorta(p.fecha)) + '</td><td class="pm-id">' + esc(p.numero||'') + '</td><td>' + esc(p.estado||'') + '</td>'
+          + '<td style="text-align:right;font-weight:700">' + ventasPesos(parseFloat(p.total_confirmado) || parseFloat(p.total) || 0) + '</td></tr>';
+      }).join('');
+      bloque.style.display = '';
+    } else {
+      bloque.style.display = 'none';
+    }
+  }
 
   var lista = Object.keys(mios).map(function(u){
     var c = mios[u], pc = porCliente[u] || {pedidos:0, venta:0, ultimo:''};
@@ -5731,6 +5848,8 @@ function repRenderDetalle(){
 // 'admin') y cualquier 'owner' ven todo; un 'representante' solo ve
 // Clientes (ya acotado por el backend a los suyos) y Representantes.
 function aplicarVisibilidadAdminPorNivel(nivel, nombre){
+  var passBtn = document.getElementById('btn-admin-pass');
+  if(passBtn) passBtn.style.display = '';
   var ventasBtn = document.getElementById('tab-ventas-btn');
   if(ventasBtn) ventasBtn.style.display = ventasEsDeJuan() ? '' : 'none';
   var esOwner = nivel === 'owner';
@@ -7193,6 +7312,7 @@ function ceGuardarEnArchivoManual(){
       </div>
       <div style="display:flex;align-items:center;gap:8px">
         <a id="btn-mapa-talleres" href="mapa-talleres/mapa.html" target="_blank" rel="noopener" style="display:none;text-decoration:none;background:none;border:1px solid rgba(255,255,255,0.3);color:rgba(255,255,255,0.8);padding:5px 12px;border-radius:8px;cursor:pointer;font-size:12px;font-family:inherit">&#128506; Mapa Talleres</a>
+        <button id="btn-admin-pass" onclick="abrirCambioPass()" style="display:none;background:none;border:1px solid rgba(255,255,255,0.3);color:rgba(255,255,255,0.8);padding:5px 12px;border-radius:8px;cursor:pointer;font-size:12px;font-family:inherit;margin-right:6px" title="Cambiar mi contraseña">&#128273; Contrase&ntilde;a</button>
         <button id="btn-admin-logout" onclick="doLogoutAdmin()" style="display:none;background:none;border:1px solid rgba(255,255,255,0.3);color:rgba(255,255,255,0.8);padding:5px 12px;border-radius:8px;cursor:pointer;font-size:12px;font-family:inherit" title="Cerrar sesión admin">&#x21BA; Salir</button>
         <button class="admin-close" onclick="cerrarAdmin()">&#215;</button>
       </div>
@@ -7283,6 +7403,9 @@ function ceGuardarEnArchivoManual(){
         <div style="padding:20px">
           <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px">
             <h3 style="margin:0;font-size:18px;font-weight:800">&#128200; Ventas de la p&aacute;gina por mes</h3>
+            <select id="ventas-cliente" onchange="ventasRender(PED_CACHE)" style="padding:7px 10px;border:1px solid #D1D5DB;border-radius:8px;font-size:13px;font-family:inherit;max-width:260px">
+              <option value="">Todos los clientes</option>
+            </select>
             <button class="pm-btn pm-btn-secondary" onclick="ventasCargar(true)">&#8635; Actualizar</button>
             <span id="ventas-estado" style="font-size:12px;color:#6B7280"></span>
           </div>
@@ -7292,6 +7415,13 @@ function ceGuardarEnArchivoManual(){
             <thead><tr><th>Mes</th><th style="text-align:right">Pedidos</th><th style="text-align:right">Clientes</th><th style="text-align:right">Venta total</th><th style="text-align:right">Mis clientes</th><th style="text-align:right">% m&iacute;o</th></tr></thead>
             <tbody id="ventas-body"><tr><td colspan="6" style="text-align:center;color:#9CA3AF;padding:20px">Cargando...</td></tr></tbody>
           </table></div>
+          <div id="ventas-pedidos-cliente" style="display:none">
+            <h4 style="margin:22px 0 8px;font-size:15px;font-weight:800" id="ventas-pedidos-titulo">Pedidos del cliente</h4>
+            <div class="pm-table-wrap"><table class="pm-table">
+              <thead><tr><th>Fecha</th><th>Pedido</th><th>Estado</th><th style="text-align:right">Total</th></tr></thead>
+              <tbody id="ventas-pedidos-body"></tbody>
+            </table></div>
+          </div>
           <h4 style="margin:22px 0 8px;font-size:15px;font-weight:800">&#128100; Clientes dados de alta por Juan</h4>
           <div class="pm-table-wrap"><table class="pm-table">
             <thead><tr><th>Cliente</th><th>Alta</th><th style="text-align:right">Pedidos</th><th style="text-align:right">Venta total</th><th>&Uacute;ltimo pedido</th></tr></thead>
