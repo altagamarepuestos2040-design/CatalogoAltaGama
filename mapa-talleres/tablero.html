@@ -59,6 +59,12 @@
   .lista .nota { font-size: 12px; color: var(--texto); margin-top: 2px; }
   .btn-wa { background: #25d366; color: #fff; border: none; padding: 6px 10px; border-radius: 8px; font-size: 12px;
             text-decoration: none; align-self: center; white-space: nowrap; }
+  .acciones { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; align-items: center; }
+  .acciones select, .acciones input { font-size: 12px; padding: 5px 7px; }
+  .acciones input { flex: 1; min-width: 120px; border: 1px solid var(--borde); border-radius: 8px; }
+  .acciones button { font-size: 12px; padding: 5px 9px; }
+  .btn-rapido { background: #1d1f23; color: #fff; border-color: #1d1f23; }
+  .guardado { font-size: 12px; color: var(--suave); }
   .vacio { color: var(--suave); font-size: 13px; padding: 10px 0; }
   .tooltip { position: fixed; pointer-events: none; background: #1d1f23; color: #fff; font-size: 12px; padding: 6px 8px;
              border-radius: 6px; display: none; z-index: 10; }
@@ -133,7 +139,7 @@
     <b>Esperando respuesta</b>: marcados "Contactado" hace menos de los días elegidos.
     <b>Sin respuesta</b>: marcados "Contactado" hace más de esos días, sin avanzar.
     <b>En trámite</b>: "Interesado" o "Cotizado".
-    Los datos salen del mapa de talleres; para cambiar un estado, hacelo desde el mapa.
+    Los datos salen del mapa de talleres: lo que cambies acá se guarda en el mapa.
   </p>
 </main>
 <div class="tooltip" id="tooltip"></div>
@@ -151,6 +157,46 @@
     { clave: 'cliente', nombre: 'Clientes' },
     { clave: 'no_interesado', nombre: 'No le interesa' }
   ];
+
+  var ESTADOS_MAPA = ['Sin contactar', 'Contactado', 'Interesado', 'Cotizado', 'Cliente', 'No le interesa'];
+  var ETIQUETA_MAPA = { sin_contactar: 'Sin contactar', contactado: 'Contactado', interesado: 'Interesado',
+    cotizado: 'Cotizado', cliente: 'Cliente', no_interesado: 'No le interesa' };
+  var visibles = [];
+
+  // Primer mensaje para quien todavía no fue contactado (se puede editar en WhatsApp antes de mandarlo).
+  function mensajeInicial(l) {
+    var nombre = String(l.nombre || '').split(/\s+\/\s+|\(/)[0].trim();
+    var zona = normalizarZona(l.zona);
+    var dondeTxt = zona === 'Interior' ? (l.provincia || 'tu zona') : (zona === 'Sin definir' ? 'tu zona' : zona);
+    var repuestos = /repuesto|autoparte|lubricentro|recambio/i.test(l.nombre || '');
+    return 'Hola ' + nombre + ', ¿cómo están? Les escribo de *Alta Gama Repuestos*. Somos distribuidores de *febi* en Argentina ' +
+      'y trabajamos también Textar, KS, Pierburg y Victor Reinz: repuestos para VW, Audi, Mercedes y BMW.\n' +
+      (repuestos
+        ? 'Estamos sumando casas de repuestos de ' + dondeTxt + ' como clientes mayoristas. ¿Les puedo pasar el catálogo online con precios y stock para que lo vean sin compromiso?'
+        : 'Trabajamos con talleres de ' + dondeTxt + ' con precio mayorista directo. ¿Les sirve que les pase el catálogo online para cuando necesiten algo?');
+  }
+
+  function guardarEstado(i, estado, nota, boton) {
+    var l = visibles[i]; if (!l) return;
+    var ok = document.getElementById('ok-' + i);
+    if (boton) boton.disabled = true;
+    ok.textContent = 'Guardando…';
+    var url = URL_WEB_APP + '?action=actualizarEstado&nombre=' + encodeURIComponent(l.nombre) +
+      '&direccion=' + encodeURIComponent(l.direccion) + '&estado=' + encodeURIComponent(estado) +
+      (nota ? '&nota=' + encodeURIComponent(nota) : '') + '&t=' + Date.now();
+    fetch(url, { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (!res.ok) throw new Error(res.error || 'error');
+        var hoy = new Date(), f = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-' + String(hoy.getDate()).padStart(2, '0');
+        l.estado_contacto = estado;
+        l.fecha_ultimo_contacto = f;
+        if (nota) l.notas = '[' + f + ' · ' + estado + '] ' + nota + (l.notas ? ' | ' + l.notas : '');
+        ok.textContent = 'Guardado ✓ → ' + estado;
+        setTimeout(dibujar, 900);
+      })
+      .catch(function (e) { ok.textContent = 'No se guardó: ' + e.message; if (boton) boton.disabled = false; });
+  }
 
   var lugares = [];
   var listaActiva = 'sin_respuesta';
@@ -294,14 +340,26 @@
     var items = lista.filter(function (l) { return etapaDe(l) === listaActiva; });
     items.sort(function (a, b) { return (diasDesde(b.fecha_ultimo_contacto) || 0) - (diasDesde(a.fecha_ultimo_contacto) || 0); });
     var mostrar = items.slice(0, 40);
-    document.getElementById('lista').innerHTML = mostrar.length ? mostrar.map(function (l) {
+    visibles = mostrar;
+    document.getElementById('lista').innerHTML = mostrar.length ? mostrar.map(function (l, i) {
       var dias = diasDesde(l.fecha_ultimo_contacto);
       var wa = telefonoParaWhatsApp(l.telefono);
+      var estadoActual = ETIQUETA_MAPA[normalizarEstado(l.estado_contacto)] || 'Sin contactar';
+      var rapido = listaActiva === 'sin_contactar'
+        ? '<button class="btn-rapido" data-rapido="' + i + '" data-estado="Contactado">✓ Ya le escribí</button>'
+        : (listaActiva === 'contactado' || listaActiva === 'sin_respuesta')
+          ? '<button class="btn-rapido" data-rapido="' + i + '" data-estado="Interesado">Respondió · Interesado</button>' : '';
+      var acciones = '<div class="acciones">' + rapido +
+        '<select id="est-' + i + '">' + ESTADOS_MAPA.map(function (e) {
+          return '<option' + (e === estadoActual ? ' selected' : '') + '>' + e + '</option>'; }).join('') + '</select>' +
+        '<input id="nota-' + i + '" placeholder="Nota (opcional)" maxlength="300">' +
+        '<button data-guardar="' + i + '">Guardar</button><span class="guardado" id="ok-' + i + '"></span></div>';
+      var texto = listaActiva === 'sin_contactar' ? '?text=' + encodeURIComponent(mensajeInicial(l)) : '';
       var info = [normalizarZona(l.zona), l.telefono, (dias !== null && listaActiva !== 'sin_contactar') ? 'último contacto hace ' + dias + ' días' : '']
         .filter(Boolean).join(' · ');
       return '<div class="item"><div><div class="n1">' + esc(l.nombre) + '</div><div class="n2">' + esc(info) + '</div>' +
-        (l.notas ? '<div class="nota">📝 ' + esc(String(l.notas).slice(0, 160)) + '</div>' : '') + '</div>' +
-        (wa ? '<a class="btn-wa" href="https://wa.me/' + wa + '" target="_blank" rel="noopener">WhatsApp</a>' : '<span></span>') + '</div>';
+        (l.notas ? '<div class="nota">📝 ' + esc(String(l.notas).slice(0, 160)) + '</div>' : '') + acciones + '</div>' +
+        (wa ? '<a class="btn-wa" href="https://wa.me/' + wa + texto + '" target="_blank" rel="noopener">WhatsApp</a>' : '<span></span>') + '</div>';
     }).join('') + (items.length > 40 ? '<div class="vacio">y ' + (items.length - 40) + ' más…</div>' : '')
       : '<div class="vacio">No hay negocios en esta lista.</div>';
   }
@@ -326,6 +384,17 @@
   document.getElementById('tabs-lista').addEventListener('click', function (ev) {
     var b = ev.target.closest('button[data-lista]'); if (!b) return;
     listaActiva = b.getAttribute('data-lista'); dibujar();
+  });
+
+  document.getElementById('lista').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button'); if (!b) return;
+    if (b.hasAttribute('data-rapido')) {
+      var i = +b.getAttribute('data-rapido');
+      guardarEstado(i, b.getAttribute('data-estado'), document.getElementById('nota-' + i).value.trim(), b);
+    } else if (b.hasAttribute('data-guardar')) {
+      var j = +b.getAttribute('data-guardar');
+      guardarEstado(j, document.getElementById('est-' + j).value, document.getElementById('nota-' + j).value.trim(), b);
+    }
   });
 
   // Tooltip al pasar el mouse por barras y columnas
